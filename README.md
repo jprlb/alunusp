@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# alunusp
 
-## Getting Started
+Site para alunos da USP: grade horária, contador de faltas, notas, avaliações de matérias e professores e provas antigas.
 
-First, run the development server:
+Projeto independente de alunos, sem vínculo oficial com a USP.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## Como rodar no seu computador
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+1. Instale o [Node.js](https://nodejs.org) (versão 20 ou mais nova).
+2. Na pasta do projeto, rode `npm install`.
+3. Copie `.env.example` para `.env.local` e preencha com os dados do Supabase (opcional por enquanto).
+4. Rode `npm run dev` e abra http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Ferramentas
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- [Next.js](https://nextjs.org): o site (páginas e servidor).
+- [Supabase](https://supabase.com): banco de dados e sessões dos alunos.
+- [Vercel](https://vercel.com): hospedagem gratuita.
 
-## Learn More
+## Como o login funciona
 
-To learn more about Next.js, take a look at the following resources:
+O aluno entra com o Nº USP e a Senha Única. O servidor usa esses dados uma vez para entrar no
+JupiterWeb e buscar nome, curso e grade horária. Depois descarta a senha: ela nunca é salva
+nem aparece em logs. Essa parte está em `src/app/api/entrar/route.ts`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Organização
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `src/app/page.tsx`: página inicial com o formulário de entrada.
+- `src/app/privacidade`: privacidade e termos.
+- `src/app/painel`: área do aluno logado.
+- `src/components`: pedaços reutilizáveis da interface.
+- `src/lib/supabase`: conexão com o Supabase.
