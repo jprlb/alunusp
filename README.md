@@ -8,7 +8,7 @@ Projeto independente de alunos, sem vínculo oficial com a USP.
 
 1. Instale o [Node.js](https://nodejs.org) (versão 20 ou mais nova).
 2. Na pasta do projeto, rode `npm install`.
-3. Copie `.env.example` para `.env.local` e preencha com os dados do Supabase (opcional por enquanto).
+3. Copie `.env.example` para `.env.local` e preencha com os dados do Supabase (opcional: sem ele, o site usa o projeto Supabase padrão do alunusp).
    Para o botão do Google funcionar, ative o provedor Google em Supabase > Authentication > Providers.
 4. Rode `npm run dev` e abra http://localhost:3000.
 
