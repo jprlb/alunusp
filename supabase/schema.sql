@@ -66,3 +66,10 @@ grant all on public.perfis, public.disciplinas, public.matriculas, public.faltas
 grant select on public.perfis, public.disciplinas, public.matriculas to authenticated;
 grant select on public.disciplinas to anon;
 grant select, insert, update, delete on public.faltas to authenticated;
+
+-- Username público do aluno (usado em reviews e fóruns).
+alter table public.perfis add column if not exists username text;
+alter table public.perfis drop constraint if exists username_formato;
+alter table public.perfis add constraint username_formato
+  check (username is null or username ~ '^[a-z0-9_.]{3,20}$');
+create unique index if not exists perfis_username_unico on public.perfis (username);

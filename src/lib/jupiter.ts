@@ -170,11 +170,10 @@ async function lerGrades(page: Page) {
     .map((o) => ({ valor: o.valor, semestre: normalizarPeriodo(o.texto, o.valor) }))
     .sort((x, y) => chavePeriodo(x.semestre).localeCompare(chavePeriodo(y.semestre)));
 
-  // Sem seletor de período: lemos a grade que o Jupiter mostra por padrão.
+  // Sem seletor de período (o normal hoje): lemos a grade que o Jupiter mostra,
+    // que é a do período atual dele.
   if (!lista.length) {
-    const textoPagina = await page.evaluate(() => document.body.innerText);
-    const m = textoPagina.match(/(20\d{2})\s*[/.-]\s*([12])\b|([12])\s*[ºo°]?\s*(?:sem\w*)\s*(?:de\s*)?(20\d{2})/i);
-    const semestre = m ? (m[1] ? `${m[1]}.${m[2]}` : `${m[4]}.${m[3]}`) : "atual";
+    const semestre = "atual";
     lista.push({ valor: "", semestre });
   }
 
