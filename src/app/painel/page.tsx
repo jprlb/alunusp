@@ -65,12 +65,20 @@ export default async function Painel({
       .map((h) => ({ dia: DIAS.indexOf(h.dia), inicio: h.inicio, fim: h.fim, codigo: m.codigo })),
   );
 
-  // O nome do Google vem com acentos ("João Pedro"); o do Jupiter vem em maiúsculas sem acento.
+  // O nome do Google vem com acentos ("João Pedro ..."); o do Jupiter vem em maiúsculas sem acento.
+  // Mostramos os dois primeiros nomes, a não ser que o segundo seja "da", "de" etc.
   const meta = user.user_metadata ?? {};
-  const doJupiter = perfil?.nome?.split(" ")[0];
+  const nomeGoogle = [meta.full_name, meta.name].find((n) => typeof n === "string" && n.trim()) as
+    | string
+    | undefined;
+  const capitalizar = (n: string) => n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
+  const nomeCompleto = nomeGoogle ?? perfil?.nome?.split(" ").map(capitalizar).join(" ");
+  const partes = nomeCompleto?.trim().split(/\s+/) ?? [];
+  const particulas = ["da", "de", "do", "das", "dos", "e"];
   const primeiroNome =
-    (typeof meta.given_name === "string" && meta.given_name.trim()) ||
-    (doJupiter ? doJupiter.charAt(0) + doJupiter.slice(1).toLowerCase() : null);
+    partes.length > 1 && !particulas.includes(partes[1].toLowerCase())
+      ? `${partes[0]} ${partes[1]}`
+      : partes[0];
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">

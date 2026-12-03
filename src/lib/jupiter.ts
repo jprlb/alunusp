@@ -102,7 +102,7 @@ type PeriodoLido = {
 async function lerPeriodo(page: Page, valor: string, semestre: string): Promise<PeriodoLido> {
   // Remove a tabela anterior para saber quando a nova chegou.
   await page.evaluate(() => document.querySelectorAll("tr[id]").forEach((tr) => tr.removeAttribute("id")));
-  await page.select("select", valor);
+  if (valor) await page.select("select[data-alunusp='periodo']", valor);
   await page.click('input[type="button"][value="Buscar"]');
 
   let linhasBrutas: { inicio: string; fim: string; celulas: string[] }[] = [];
@@ -148,26 +148,38 @@ async function lerPeriodo(page: Page, valor: string, semestre: string): Promise<
 async function lerGrades(page: Page) {
   await page.click(LINK_GRADE);
   try {
-    await page.waitForSelector("select option", { timeout: 15000 });
+    await page.waitForSelector('input[type="button"][value="Buscar"]', { timeout: 15000 });
   } catch {
     throw new ErroJupiter("sem-grade", "Não encontramos nenhuma grade horária no seu Jupiter.");
   }
 
-  const opcoes = (
-    await page.$$eval("select option", (os) =>
-      os.map((o) => ({ valor: (o as HTMLOptionElement).value, texto: o.textContent ?? "" })),
-    )
-  )
+  // A página tem mais de um <select> (curso/habilitação e período). Marcamos o
+  // que tem anos nas opções como o seletor de período.
+  const opcoes = await page.evaluate(() => {
+    const selects = Array.from(document.querySelectorAll("select"));
+    const alvo = selects.find((s) =>
+      Array.from(s.options).some((o) => /20\d{2}/.test(o.textContent ?? "")),
+    );
+    if (!alvo) return [];
+    alvo.setAttribute("data-alunusp", "periodo");
+    return Array.from(alvo.options).map((o) => ({ valor: o.value, texto: o.textContent ?? "" }));
+  });
+
+  const lista = opcoes
     .filter((o) => o.valor)
     .map((o) => ({ valor: o.valor, semestre: normalizarPeriodo(o.texto, o.valor) }))
     .sort((x, y) => chavePeriodo(x.semestre).localeCompare(chavePeriodo(y.semestre)));
 
-  if (!opcoes.length) {
-    throw new ErroJupiter("sem-grade", "Não encontramos nenhuma grade horária no seu Jupiter.");
+  // Sem seletor de período: lemos a grade que o Jupiter mostra por padrão.
+  if (!lista.length) {
+    const textoPagina = await page.evaluate(() => document.body.innerText);
+    const m = textoPagina.match(/(20\d{2})\s*[/.-]\s*([12])\b|([12])\s*[ºo°]?\s*(?:sem\w*)\s*(?:de\s*)?(20\d{2})/i);
+    const semestre = m ? (m[1] ? `${m[1]}.${m[2]}` : `${m[4]}.${m[3]}`) : "atual";
+    lista.push({ valor: "", semestre });
   }
 
   const periodos: PeriodoLido[] = [];
-  for (const o of opcoes.slice(-2)) periodos.push(await lerPeriodo(page, o.valor, o.semestre));
+  for (const o of lista.slice(-2)) periodos.push(await lerPeriodo(page, o.valor, o.semestre));
 
   const comAulas = periodos.filter((p) => p.materias.size > 0);
   if (!comAulas.length) {
