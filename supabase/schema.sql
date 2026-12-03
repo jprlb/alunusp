@@ -1,0 +1,60 @@
+-- Tabelas do alunusp. Rode este arquivo inteiro no Supabase:
+-- SQL Editor > New query > cole tudo > Run. Pode rodar de novo sem problema.
+
+create table if not exists public.perfis (
+  id uuid primary key references auth.users (id) on delete cascade,
+  numero_usp text unique,
+  nome text,
+  curso text,
+  unidade text,
+  grade_atualizada_em timestamptz
+);
+
+create table if not exists public.disciplinas (
+  codigo text primary key,
+  nome text,
+  creditos_aula int,
+  creditos_trabalho int
+);
+
+create table if not exists public.matriculas (
+  id bigint generated always as identity primary key,
+  aluno_id uuid not null references auth.users (id) on delete cascade,
+  codigo text not null references public.disciplinas (codigo),
+  semestre text not null,
+  horarios jsonb not null default '[]'::jsonb,
+  unique (aluno_id, codigo, semestre)
+);
+
+create table if not exists public.faltas (
+  id bigint generated always as identity primary key,
+  aluno_id uuid not null references auth.users (id) on delete cascade,
+  codigo text not null,
+  semestre text not null,
+  dia date not null default current_date,
+  aulas int not null default 1,
+  criado_em timestamptz not null default now()
+);
+
+alter table public.perfis enable row level security;
+alter table public.disciplinas enable row level security;
+alter table public.matriculas enable row level security;
+alter table public.faltas enable row level security;
+
+-- Cada aluno só vê os próprios dados. Quem grava perfil, disciplinas e
+-- matrículas é o servidor do alunusp (chave secreta), depois de ler o Jupiter.
+drop policy if exists "ver o próprio perfil" on public.perfis;
+create policy "ver o próprio perfil" on public.perfis
+  for select using (auth.uid() = id);
+
+drop policy if exists "todos veem disciplinas" on public.disciplinas;
+create policy "todos veem disciplinas" on public.disciplinas
+  for select using (true);
+
+drop policy if exists "ver as próprias matrículas" on public.matriculas;
+create policy "ver as próprias matrículas" on public.matriculas
+  for select using (auth.uid() = aluno_id);
+
+drop policy if exists "cuidar das próprias faltas" on public.faltas;
+create policy "cuidar das próprias faltas" on public.faltas
+  for all using (auth.uid() = aluno_id) with check (auth.uid() = aluno_id);

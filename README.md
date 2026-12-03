@@ -27,6 +27,17 @@ Há duas formas de entrar, e as duas levam à mesma conta:
 JupiterWeb e buscar nome, curso e grade horária. Depois descarta a senha: ela nunca é salva
 nem aparece em logs. Essa parte está em `src/app/api/entrar/route.ts`.
 
+## Configuração do Supabase (uma vez)
+
+1. Rode `supabase/schema.sql` inteiro em Supabase > SQL Editor.
+2. Na Vercel, crie a variável `SUPABASE_SECRET_KEY` com a chave secreta do Supabase
+   (Project Settings > API Keys > secret key) e faça um Redeploy.
+
+## Testar o robô do Jupiter localmente
+
+Defina `CHROME_PATH` com o caminho do Chrome do seu computador em `.env.local`.
+O robô fica em `src/lib/jupiter.ts`.
+
 ## Organização
 
 - `src/app/page.tsx`: página inicial com o formulário de entrada.

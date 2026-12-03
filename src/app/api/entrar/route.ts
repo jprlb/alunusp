@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
+import { ErroJupiter, importarDoJupiter, type DadosJupiter } from "@/lib/jupiter";
+import { criarClienteAdmin } from "@/lib/supabase/admin";
+import { criarClienteServidor } from "@/lib/supabase/server";
 
-// Login do alunusp com Nº USP + Senha Única.
-//
-// Fluxo planejado (passo 2 do plano):
-// 1. Entrar no JupiterWeb com o Nº USP e a senha recebidos.
-// 2. Ler nome, curso e grade horária do semestre.
-// 3. Criar ou encontrar o aluno no Supabase e abrir a sessão do alunusp.
-// 4. Descartar a senha. Ela nunca é salva nem registrada em logs.
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+// Entrar (ou atualizar a grade) com Nº USP + Senha Única.
+// 1. O robô entra no Jupiter e lê nome, email, curso e grade do semestre.
+// 2. Se o aluno já está logado (por exemplo, com Google), a grade vai para essa conta.
+//    Se não, achamos ou criamos a conta pelo email @usp.br do Jupiter e abrimos a sessão.
+//    Assim, Google USP e Nº USP levam sempre à mesma conta.
+// 3. A senha é descartada. Ela nunca é salva nem registrada.
 export async function POST(request: Request) {
   const corpo = await request.json().catch(() => null);
   const numeroUsp = typeof corpo?.numeroUsp === "string" ? corpo.numeroUsp.trim() : "";
@@ -16,8 +21,121 @@ export async function POST(request: Request) {
     return NextResponse.json({ erro: "Digite seu Nº USP e sua Senha Única." }, { status: 400 });
   }
 
-  return NextResponse.json(
-    { erro: "A importação do Jupiter ainda está em construção. Volte em breve." },
-    { status: 503 },
-  );
+  let dados: DadosJupiter;
+  try {
+    dados = await importarDoJupiter(numeroUsp, senha);
+  } catch (e) {
+    if (e instanceof ErroJupiter) {
+      const status = e.tipo === "senha" ? 401 : e.tipo === "sem-grade" ? 404 : 502;
+      console.error(`[jupiter] ${e.tipo}: ${e.message}`);
+      return NextResponse.json({ erro: e.message, tipo: e.tipo }, { status });
+    }
+    console.error("[jupiter] erro inesperado:", (e as Error)?.message);
+    return NextResponse.json(
+      { erro: "Não conseguimos ler seus dados no Jupiter agora. Tente de novo em alguns minutos." },
+      { status: 502 },
+    );
+  }
+
+  try {
+    const supabase = await criarClienteServidor();
+    const admin = criarClienteAdmin();
+
+    let alunoId = (await supabase.auth.getUser()).data.user?.id ?? null;
+
+    if (!alunoId) {
+      // Conta já ligada a este Nº USP?
+      const { data: perfil } = await admin
+        .from("perfis")
+        .select("id")
+        .eq("numero_usp", numeroUsp)
+        .maybeSingle();
+
+      let email = dados.email?.toLowerCase() ?? null;
+      if (perfil) {
+        const { data } = await admin.auth.admin.getUserById(perfil.id);
+        email = data.user?.email ?? email;
+      }
+      email ??= `${numeroUsp}@sem-email.alunusp.invalid`;
+
+      // Cria a conta se ainda não existir (se já existir, o Supabase só avisa).
+      await admin.auth.admin.createUser({
+        email,
+        email_confirm: true,
+        user_metadata: { full_name: dados.nome, numero_usp: numeroUsp },
+      });
+
+      // Gera um acesso de uso único e abre a sessão aqui mesmo, sem enviar email.
+      const { data: link, error: erroLink } = await admin.auth.admin.generateLink({
+        type: "magiclink",
+        email,
+      });
+      if (erroLink || !link.properties?.hashed_token) throw erroLink ?? new Error("sem token");
+
+      const { data: sessao, error: erroSessao } = await supabase.auth.verifyOtp({
+        type: "magiclink",
+        token_hash: link.properties.hashed_token,
+      });
+      if (erroSessao || !sessao.user) throw erroSessao ?? new Error("sem sessão");
+      alunoId = sessao.user.id;
+    }
+
+    await salvarGrade(admin, alunoId, dados);
+    return NextResponse.json({ ok: true, materias: dados.materias.length });
+  } catch (e) {
+    console.error("[entrar] erro ao salvar:", (e as Error)?.message);
+    return NextResponse.json(
+      { erro: "Lemos sua grade, mas não conseguimos salvar. Tente de novo em alguns minutos." },
+      { status: 500 },
+    );
+  }
+}
+
+async function salvarGrade(
+  admin: ReturnType<typeof criarClienteAdmin>,
+  alunoId: string,
+  dados: DadosJupiter,
+) {
+  const { error: erroPerfil } = await admin.from("perfis").upsert({
+    id: alunoId,
+    numero_usp: dados.numeroUsp,
+    nome: dados.nome,
+    curso: dados.curso,
+    unidade: dados.unidade,
+    grade_atualizada_em: new Date().toISOString(),
+  });
+  if (erroPerfil) throw erroPerfil;
+
+  if (dados.materias.length) {
+    const { error: erroDisc } = await admin.from("disciplinas").upsert(
+      dados.materias.map((m) => ({
+        codigo: m.codigo,
+        nome: m.nome,
+        creditos_aula: m.creditosAula,
+        creditos_trabalho: m.creditosTrabalho,
+      })),
+      { onConflict: "codigo", ignoreDuplicates: false },
+    );
+    if (erroDisc) throw erroDisc;
+  }
+
+  // Troca a grade do semestre pela versão nova do Jupiter.
+  const { error: erroApagar } = await admin
+    .from("matriculas")
+    .delete()
+    .eq("aluno_id", alunoId)
+    .eq("semestre", dados.semestre);
+  if (erroApagar) throw erroApagar;
+
+  if (dados.materias.length) {
+    const { error: erroMat } = await admin.from("matriculas").insert(
+      dados.materias.map((m) => ({
+        aluno_id: alunoId,
+        codigo: m.codigo,
+        semestre: dados.semestre,
+        horarios: m.horarios,
+      })),
+    );
+    if (erroMat) throw erroMat;
+  }
 }
