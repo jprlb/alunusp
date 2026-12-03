@@ -3,7 +3,8 @@ export const dynamic = "force-dynamic";
 import { redirect } from "next/navigation";
 import { FormularioJupiter } from "@/components/FormularioJupiter";
 import { GradeSemana, type AulaNaGrade } from "@/components/GradeSemana";
-import { limiteDeFaltas, type HorarioSalvo } from "@/lib/faltas";
+import Link from "next/link";
+import type { HorarioSalvo } from "@/lib/faltas";
 import { supabaseConfigurado } from "@/lib/supabase/config";
 import { criarClienteServidor } from "@/lib/supabase/server";
 
@@ -16,12 +17,25 @@ type Matricula = {
   disciplinas: { nome: string | null; creditos_aula: number | null } | null;
 };
 
-function nomeDoSemestre(s: string) {
-  const m = s.match(/^(\d{4})(\d)$/);
+// Período letivo de hoje: 1º semestre de fevereiro a julho, 2º de agosto a janeiro.
+function periodoAtual(hoje = new Date()) {
+  const mes = hoje.getMonth() + 1;
+  const ano = hoje.getFullYear();
+  if (mes === 1) return `${ano - 1}.2`;
+  return mes >= 8 ? `${ano}.2` : `${ano}.1`;
+}
+
+function nomeDoPeriodo(s: string) {
+  const m = s.match(/^(\d{4})\.(\d)$/);
   return m ? `${m[2]}º semestre de ${m[1]}` : s;
 }
 
-export default async function Painel() {
+export default async function Painel({
+  searchParams,
+}: {
+  searchParams: Promise<{ periodo?: string }>;
+}) {
+  const { periodo: periodoPedido } = await searchParams;
   if (!supabaseConfigurado) redirect("/");
   const supabase = await criarClienteServidor();
   const {
@@ -38,7 +52,11 @@ export default async function Painel() {
   ]);
 
   const todas = (matriculasBrutas ?? []) as unknown as Matricula[];
-  const semestre = todas.map((m) => m.semestre).sort().at(-1);
+  const periodos = [...new Set(todas.map((m) => m.semestre))].sort();
+  const atual = periodoAtual();
+  const semestre =
+    (periodoPedido && periodos.includes(periodoPedido) && periodoPedido) ||
+    (periodos.includes(atual) ? atual : periodos.filter((p) => p <= atual).at(-1) ?? periodos[0]);
   const matriculas = todas.filter((m) => m.semestre === semestre);
 
   const aulas: AulaNaGrade[] = matriculas.flatMap((m) =>
@@ -47,7 +65,12 @@ export default async function Painel() {
       .map((h) => ({ dia: DIAS.indexOf(h.dia), inicio: h.inicio, fim: h.fim, codigo: m.codigo })),
   );
 
-  const primeiroNome = perfil?.nome?.split(" ")[0];
+  // O nome do Google vem com acentos ("João Pedro"); o do Jupiter vem em maiúsculas sem acento.
+  const meta = user.user_metadata ?? {};
+  const doJupiter = perfil?.nome?.split(" ")[0];
+  const primeiroNome =
+    (typeof meta.given_name === "string" && meta.given_name.trim()) ||
+    (doJupiter ? doJupiter.charAt(0) + doJupiter.slice(1).toLowerCase() : null);
 
   return (
     <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
@@ -77,38 +100,41 @@ export default async function Painel() {
       ) : (
         <>
           <section className="mt-8">
-            <h2 className="font-display text-2xl font-bold text-ink">
-              Sua grade, {nomeDoSemestre(semestre!)}
-            </h2>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <h2 className="font-display text-2xl font-bold text-ink">Sua grade</h2>
+              {periodos.length > 1 && (
+                <nav aria-label="Escolher período" className="flex rounded-lg border border-grid bg-white p-1 text-sm">
+                  {periodos.map((p) => (
+                    <Link
+                      key={p}
+                      href={`/painel?periodo=${p}`}
+                      aria-current={p === semestre ? "page" : undefined}
+                      className={`rounded-md px-3 py-1.5 ${
+                        p === semestre ? "bg-ink font-bold text-white" : "text-ink hover:bg-ink/5"
+                      }`}
+                    >
+                      {p}
+                      {p === atual ? " (atual)" : ""}
+                    </Link>
+                  ))}
+                </nav>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-suave">{nomeDoPeriodo(semestre!)}</p>
             <div className="mt-4">
-              <GradeSemana aulas={aulas} rotulo="Sua grade horária" />
+              <GradeSemana aulas={aulas} rotulo={`Sua grade horária, ${nomeDoPeriodo(semestre!)}`} />
             </div>
           </section>
 
           <section className="mt-10">
             <h2 className="font-display text-2xl font-bold text-ink">Matérias</h2>
             <ul className="mt-4 divide-y divide-grid rounded-2xl border border-grid bg-white">
-              {matriculas.map((m) => {
-                const limite = limiteDeFaltas(m.disciplinas?.creditos_aula ?? null, m.horarios);
-                return (
-                  <li key={m.codigo} className="flex flex-col gap-1 p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="font-bold text-texto">
-                        {m.codigo}
-                        {m.disciplinas?.nome ? ` · ${m.disciplinas.nome}` : ""}
-                      </p>
-                      <p className="text-sm text-suave">
-                        {m.horarios.map((h) => `${h.dia} ${h.inicio}–${h.fim}`).join(", ")}
-                      </p>
-                    </div>
-                    <p className="text-sm text-ink sm:text-right">
-                      {limite
-                        ? `Pode faltar até ${limite.aulas ?? "?"} aulas (${limite.horas.toLocaleString("pt-BR")}h)`
-                        : "Limite de faltas indisponível"}
-                    </p>
-                  </li>
-                );
-              })}
+              {matriculas.map((m) => (
+                <li key={m.codigo} className="p-4">
+                  <span className="font-bold text-ink">{m.codigo}</span>
+                  {m.disciplinas?.nome && <span className="text-texto"> · {m.disciplinas.nome}</span>}
+                </li>
+              ))}
             </ul>
           </section>
 

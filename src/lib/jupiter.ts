@@ -26,8 +26,7 @@ export type DadosJupiter = {
   email: string | null;
   curso: string | null;
   unidade: string | null;
-  semestre: string;
-  materias: MateriaJupiter[];
+  periodos: { semestre: string; materias: MateriaJupiter[] }[];
 };
 
 export class ErroJupiter extends Error {
@@ -78,46 +77,62 @@ async function entrar(page: Page, numeroUsp: string, senha: string) {
   }
 }
 
-async function lerGrade(page: Page) {
-  await page.click(LINK_GRADE);
-  try {
-    await page.waitForSelector("select option:nth-child(2)", { timeout: 15000 });
-  } catch {
-    throw new ErroJupiter("sem-grade", "Não encontramos nenhuma grade horária no seu Jupiter.");
+// Converte o texto do período do Jupiter ("2026/2", "2º Semestre de 2026"...) em "2026.2".
+export function normalizarPeriodo(texto: string, valor: string) {
+  const ano = texto.match(/(20\d{2})/)?.[1];
+  if (ano) {
+    const resto = texto.replace(ano, " ");
+    const termo = resto.match(/(?:^|\D)([12])(?:\D|$)/)?.[1];
+    if (termo) return `${ano}.${termo}`;
+    return ano;
   }
+  return texto.trim() || valor;
+}
 
-  // O último período da lista é o semestre mais recente.
-  const opcoes = await page.$$eval("select option", (os) =>
-    os.map((o) => (o as HTMLOptionElement).value).filter(Boolean),
-  );
-  opcoes.sort();
-  const semestre = opcoes[opcoes.length - 1];
-  await page.select("select", semestre);
+// Ordena "2026.2" depois de "2026.1" e antes de "2027.1".
+const chavePeriodo = (p: string) => p.padEnd(6, "0");
+
+type PeriodoLido = {
+  semestre: string;
+  materias: Map<string, Horario[]>;
+  curso: string | null;
+  unidade: string | null;
+};
+
+async function lerPeriodo(page: Page, valor: string, semestre: string): Promise<PeriodoLido> {
+  // Remove a tabela anterior para saber quando a nova chegou.
+  await page.evaluate(() => document.querySelectorAll("tr[id]").forEach((tr) => tr.removeAttribute("id")));
+  await page.select("select", valor);
   await page.click('input[type="button"][value="Buscar"]');
 
+  let linhasBrutas: { inicio: string; fim: string; celulas: string[] }[] = [];
+  let curso: string | null = null;
+  let unidade: string | null = null;
   try {
-    await page.waitForSelector("tr[id='1']", { timeout: 15000 });
+    await page.waitForSelector("tr[id='1']", { timeout: 12000 });
+    const bruto = await page.evaluate(() => {
+      const linhas: { inicio: string; fim: string; celulas: string[] }[] = [];
+      for (let i = 1; ; i++) {
+        const tr = document.querySelector(`tr[id='${i}']`);
+        if (!tr) break;
+        const tds = Array.from(tr.querySelectorAll("td")).map((td) => td.textContent ?? "");
+        linhas.push({ inicio: tds[0] ?? "", fim: tds[1] ?? "", celulas: tds.slice(2, 8) });
+      }
+      return {
+        linhas,
+        curso: document.querySelector("#curso")?.textContent ?? null,
+        unidade: document.querySelector("#unidade")?.textContent ?? null,
+      };
+    });
+    linhasBrutas = bruto.linhas;
+    curso = bruto.curso;
+    unidade = bruto.unidade;
   } catch {
-    throw new ErroJupiter("sem-grade", "Sua grade deste semestre está vazia no Jupiter.");
+    // Período sem aulas cadastradas.
   }
 
-  const bruto = await page.evaluate(() => {
-    const linhas: { inicio: string; fim: string; celulas: string[] }[] = [];
-    for (let i = 1; ; i++) {
-      const tr = document.querySelector(`tr[id='${i}']`);
-      if (!tr) break;
-      const tds = Array.from(tr.querySelectorAll("td")).map((td) => td.textContent ?? "");
-      linhas.push({ inicio: tds[0] ?? "", fim: tds[1] ?? "", celulas: tds.slice(2, 8) });
-    }
-    return {
-      linhas,
-      curso: document.querySelector("#curso")?.textContent ?? null,
-      unidade: document.querySelector("#unidade")?.textContent ?? null,
-    };
-  });
-
   const materias = new Map<string, Horario[]>();
-  for (const linha of bruto.linhas) {
+  for (const linha of linhasBrutas) {
     linha.celulas.forEach((celula, i) => {
       const codigo = texto(celula).split("-")[0].trim();
       if (!/^[A-Z0-9]{5,8}$/i.test(codigo)) return;
@@ -126,13 +141,45 @@ async function lerGrade(page: Page) {
       materias.set(codigo, lista);
     });
   }
+  return { semestre, materias: juntarHorariosSeguidos(materias), curso, unidade };
+}
 
-  const partesCurso = texto(bruto.curso).split(" - ");
+// Lê os dois períodos mais recentes do Jupiter (normalmente o atual e o próximo).
+async function lerGrades(page: Page) {
+  await page.click(LINK_GRADE);
+  try {
+    await page.waitForSelector("select option", { timeout: 15000 });
+  } catch {
+    throw new ErroJupiter("sem-grade", "Não encontramos nenhuma grade horária no seu Jupiter.");
+  }
+
+  const opcoes = (
+    await page.$$eval("select option", (os) =>
+      os.map((o) => ({ valor: (o as HTMLOptionElement).value, texto: o.textContent ?? "" })),
+    )
+  )
+    .filter((o) => o.valor)
+    .map((o) => ({ valor: o.valor, semestre: normalizarPeriodo(o.texto, o.valor) }))
+    .sort((x, y) => chavePeriodo(x.semestre).localeCompare(chavePeriodo(y.semestre)));
+
+  if (!opcoes.length) {
+    throw new ErroJupiter("sem-grade", "Não encontramos nenhuma grade horária no seu Jupiter.");
+  }
+
+  const periodos: PeriodoLido[] = [];
+  for (const o of opcoes.slice(-2)) periodos.push(await lerPeriodo(page, o.valor, o.semestre));
+
+  const comAulas = periodos.filter((p) => p.materias.size > 0);
+  if (!comAulas.length) {
+    throw new ErroJupiter("sem-grade", "Sua grade está vazia no Jupiter.");
+  }
+
+  const base = comAulas.find((p) => p.curso) ?? comAulas[0];
+  const partesCurso = texto(base.curso).split(" - ");
   return {
-    semestre,
     curso: partesCurso.find((p) => p && isNaN(Number(p))) ?? null,
-    unidade: texto(bruto.unidade).split(" - ")[1] ?? null,
-    materias: juntarHorariosSeguidos(materias),
+    unidade: texto(base.unidade).split(" - ")[1] ?? null,
+    periodos: comAulas,
   };
 }
 
@@ -177,19 +224,37 @@ async function lerDadosPessoais(page: Page) {
   }
 }
 
+const ENTIDADES: Record<string, string> = {
+  nbsp: " ", amp: "&", quot: '"', apos: "'", lt: "<", gt: ">",
+  aacute: "á", eacute: "é", iacute: "í", oacute: "ó", uacute: "ú",
+  Aacute: "Á", Eacute: "É", Iacute: "Í", Oacute: "Ó", Uacute: "Ú",
+  atilde: "ã", otilde: "õ", Atilde: "Ã", Otilde: "Õ",
+  acirc: "â", ecirc: "ê", ocirc: "ô", Acirc: "Â", Ecirc: "Ê", Ocirc: "Ô",
+  agrave: "à", Agrave: "À", ccedil: "ç", Ccedil: "Ç", uuml: "ü", ordm: "º", ordf: "ª",
+};
+
+function decodificarEntidades(html: string) {
+  return html
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, nome) => ENTIDADES[nome] ?? m);
+}
+
 // Página pública da disciplina no Jupiter: nome e créditos.
 export async function buscarDisciplina(codigo: string) {
   try {
     const resposta = await fetch(`${JUPITER}/obterDisciplina?sgldis=${encodeURIComponent(codigo)}`, {
       signal: AbortSignal.timeout(8000),
     });
-    const html = new TextDecoder("latin1").decode(await resposta.arrayBuffer());
-    const limpo = html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
-    const nome = limpo.match(
-      new RegExp(`Disciplina:\\s*${codigo}\\s*-\\s*(.+?)\\s+(?:Discipline|Cr.ditos|Ativa)`, "i"),
-    );
-    const aula = limpo.match(/Cr.ditos\s+Aula:\s*(\d+)/i);
-    const trabalho = limpo.match(/Cr.ditos\s+Trabalho:\s*(\d+)/i);
+    const tipo = resposta.headers.get("content-type") ?? "";
+    const charset = /utf-?8/i.test(tipo) ? "utf-8" : "latin1";
+    const html = decodificarEntidades(new TextDecoder(charset).decode(await resposta.arrayBuffer()));
+
+    // O nome vem logo depois de "Disciplina: CODIGO - " e termina na próxima tag HTML.
+    const nome = html.match(new RegExp(`Disciplina:\\s*(?:<[^>]*>\\s*)*${codigo}\\s*-\\s*([^<]+)`, "i"));
+    const limpo = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const aula = limpo.match(/Cr[ée]ditos\s+Aula:\s*(\d+)/i);
+    const trabalho = limpo.match(/Cr[ée]ditos\s+Trabalho:\s*(\d+)/i);
     return {
       nome: texto(nome?.[1]) || null,
       creditosAula: aula ? Number(aula[1]) : null,
@@ -210,17 +275,14 @@ export async function importarDoJupiter(numeroUsp: string, senha: string): Promi
     );
 
     await entrar(page, numeroUsp, senha);
-    const grade = await lerGrade(page);
+    const grade = await lerGrades(page);
     const pessoais = await lerDadosPessoais(page);
     await navegador.close();
     navegador = null;
 
-    const materias = await Promise.all(
-      [...grade.materias].map(async ([codigo, horarios]) => ({
-        codigo,
-        horarios,
-        ...(await buscarDisciplina(codigo)),
-      })),
+    const codigos = [...new Set(grade.periodos.flatMap((p) => [...p.materias.keys()]))];
+    const infos = new Map(
+      await Promise.all(codigos.map(async (c) => [c, await buscarDisciplina(c)] as const)),
     );
 
     return {
@@ -229,8 +291,14 @@ export async function importarDoJupiter(numeroUsp: string, senha: string): Promi
       email: pessoais.email,
       curso: grade.curso,
       unidade: grade.unidade,
-      semestre: grade.semestre,
-      materias,
+      periodos: grade.periodos.map((p) => ({
+        semestre: p.semestre,
+        materias: [...p.materias].map(([codigo, horarios]) => ({
+          codigo,
+          horarios,
+          ...infos.get(codigo)!,
+        })),
+      })),
     };
   } finally {
     if (navegador) await navegador.close().catch(() => {});

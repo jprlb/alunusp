@@ -88,7 +88,7 @@ export async function POST(request: Request) {
     }
 
     await salvarGrade(admin, alunoId, dados);
-    return NextResponse.json({ ok: true, materias: dados.materias.length });
+    return NextResponse.json({ ok: true, periodos: dados.periodos.map((p) => p.semestre) });
   } catch (e) {
     const err = e as { message?: string; code?: string; etapa?: string };
     const detalhe = [err.etapa, err.code, err.message].filter(Boolean).join(" · ");
@@ -117,9 +117,12 @@ async function salvarGrade(
   });
   if (erroPerfil) throw Object.assign(new Error(erroPerfil.message), { code: erroPerfil.code, etapa: "perfis" });
 
-  if (dados.materias.length) {
+  const disciplinas = new Map(
+    dados.periodos.flatMap((p) => p.materias).map((m) => [m.codigo, m] as const),
+  );
+  if (disciplinas.size) {
     const { error: erroDisc } = await admin.from("disciplinas").upsert(
-      dados.materias.map((m) => ({
+      [...disciplinas.values()].map((m) => ({
         codigo: m.codigo,
         nome: m.nome,
         creditos_aula: m.creditosAula,
@@ -130,23 +133,20 @@ async function salvarGrade(
     if (erroDisc) throw Object.assign(new Error(erroDisc.message), { code: erroDisc.code, etapa: "disciplinas" });
   }
 
-  // Troca a grade do semestre pela versão nova do Jupiter.
-  const { error: erroApagar } = await admin
-    .from("matriculas")
-    .delete()
-    .eq("aluno_id", alunoId)
-    .eq("semestre", dados.semestre);
+  // Troca toda a grade do aluno pela versão nova do Jupiter.
+  const { error: erroApagar } = await admin.from("matriculas").delete().eq("aluno_id", alunoId);
   if (erroApagar) throw Object.assign(new Error(erroApagar.message), { code: erroApagar.code, etapa: "matriculas (apagar)" });
 
-  if (dados.materias.length) {
-    const { error: erroMat } = await admin.from("matriculas").insert(
-      dados.materias.map((m) => ({
-        aluno_id: alunoId,
-        codigo: m.codigo,
-        semestre: dados.semestre,
-        horarios: m.horarios,
-      })),
-    );
+  const linhas = dados.periodos.flatMap((p) =>
+    p.materias.map((m) => ({
+      aluno_id: alunoId,
+      codigo: m.codigo,
+      semestre: p.semestre,
+      horarios: m.horarios,
+    })),
+  );
+  if (linhas.length) {
+    const { error: erroMat } = await admin.from("matriculas").insert(linhas);
     if (erroMat) throw Object.assign(new Error(erroMat.message), { code: erroMat.code, etapa: "matriculas" });
   }
 }
