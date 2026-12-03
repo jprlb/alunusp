@@ -18,7 +18,7 @@ export default function Privacidade() {
 
           <h2 className="pt-2 font-display text-2xl font-bold text-ink">O que guardamos</h2>
           <ul className="list-disc space-y-2 pl-5">
-            <li>Seu Nº USP, nome e curso, para identificar sua conta.</li>
+            <li>Seu email @usp.br (quando você entra com Google), Nº USP, nome e curso, para identificar sua conta.</li>
             <li>As matérias, horários, faltas e notas que você importa ou cadastra.</li>
             <li>As avaliações e comentários que você publica sobre matérias e professores.</li>
           </ul>

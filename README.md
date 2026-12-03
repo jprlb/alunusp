@@ -9,6 +9,7 @@ Projeto independente de alunos, sem vínculo oficial com a USP.
 1. Instale o [Node.js](https://nodejs.org) (versão 20 ou mais nova).
 2. Na pasta do projeto, rode `npm install`.
 3. Copie `.env.example` para `.env.local` e preencha com os dados do Supabase (opcional por enquanto).
+   Para o botão do Google funcionar, ative o provedor Google em Supabase > Authentication > Providers.
 4. Rode `npm run dev` e abra http://localhost:3000.
 
 ## Ferramentas
@@ -19,7 +20,10 @@ Projeto independente de alunos, sem vínculo oficial com a USP.
 
 ## Como o login funciona
 
-O aluno entra com o Nº USP e a Senha Única. O servidor usa esses dados uma vez para entrar no
+Há duas formas de entrar, e as duas levam à mesma conta:
+
+- **Google USP:** login com a conta Google do email @usp.br (só esse domínio é aceito).
+- **Nº USP + Senha Única:** o servidor usa esses dados uma vez para entrar no
 JupiterWeb e buscar nome, curso e grade horária. Depois descarta a senha: ela nunca é salva
 nem aparece em logs. Essa parte está em `src/app/api/entrar/route.ts`.
 

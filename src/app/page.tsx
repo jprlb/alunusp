@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { FormularioEntrar } from "@/components/FormularioEntrar";
 import { GradeExemplo } from "@/components/GradeExemplo";
 import { Rodape } from "@/components/Rodape";
@@ -39,7 +40,9 @@ export default function Inicio() {
             </p>
           </div>
           <div className="lg:sticky lg:top-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-24">
-            <FormularioEntrar />
+            <Suspense>
+              <FormularioEntrar />
+            </Suspense>
           </div>
           <div className="lg:col-start-1">
             <GradeExemplo />
