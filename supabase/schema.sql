@@ -58,3 +58,11 @@ create policy "ver as próprias matrículas" on public.matriculas
 drop policy if exists "cuidar das próprias faltas" on public.faltas;
 create policy "cuidar das próprias faltas" on public.faltas
   for all using (auth.uid() = aluno_id) with check (auth.uid() = aluno_id);
+
+-- Permissões das tabelas (necessárias quando o projeto não expõe tabelas novas
+-- automaticamente para a API).
+grant usage on schema public to anon, authenticated, service_role;
+grant all on public.perfis, public.disciplinas, public.matriculas, public.faltas to service_role;
+grant select on public.perfis, public.disciplinas, public.matriculas to authenticated;
+grant select on public.disciplinas to anon;
+grant select, insert, update, delete on public.faltas to authenticated;

@@ -39,7 +39,12 @@ export async function POST(request: Request) {
 
   try {
     const supabase = await criarClienteServidor();
-    const admin = criarClienteAdmin();
+    let admin: ReturnType<typeof criarClienteAdmin>;
+    try {
+      admin = criarClienteAdmin();
+    } catch (e) {
+      throw Object.assign(e as Error, { etapa: "chave secreta" });
+    }
 
     let alunoId = (await supabase.auth.getUser()).data.user?.id ?? null;
 
@@ -70,22 +75,28 @@ export async function POST(request: Request) {
         type: "magiclink",
         email,
       });
-      if (erroLink || !link.properties?.hashed_token) throw erroLink ?? new Error("sem token");
+      if (erroLink || !link.properties?.hashed_token)
+        throw Object.assign(erroLink ?? new Error("sem token"), { etapa: "gerar acesso" });
 
       const { data: sessao, error: erroSessao } = await supabase.auth.verifyOtp({
         type: "magiclink",
         token_hash: link.properties.hashed_token,
       });
-      if (erroSessao || !sessao.user) throw erroSessao ?? new Error("sem sessão");
+      if (erroSessao || !sessao.user)
+        throw Object.assign(erroSessao ?? new Error("sem sessão"), { etapa: "abrir sessão" });
       alunoId = sessao.user.id;
     }
 
     await salvarGrade(admin, alunoId, dados);
     return NextResponse.json({ ok: true, materias: dados.materias.length });
   } catch (e) {
-    console.error("[entrar] erro ao salvar:", (e as Error)?.message);
+    const err = e as { message?: string; code?: string; etapa?: string };
+    const detalhe = [err.etapa, err.code, err.message].filter(Boolean).join(" · ");
+    console.error("[entrar] erro ao salvar:", detalhe);
     return NextResponse.json(
-      { erro: "Lemos sua grade, mas não conseguimos salvar. Tente de novo em alguns minutos." },
+      {
+        erro: `Lemos sua grade, mas não conseguimos salvar. (${detalhe || "erro desconhecido"})`,
+      },
       { status: 500 },
     );
   }
@@ -104,7 +115,7 @@ async function salvarGrade(
     unidade: dados.unidade,
     grade_atualizada_em: new Date().toISOString(),
   });
-  if (erroPerfil) throw erroPerfil;
+  if (erroPerfil) throw Object.assign(new Error(erroPerfil.message), { code: erroPerfil.code, etapa: "perfis" });
 
   if (dados.materias.length) {
     const { error: erroDisc } = await admin.from("disciplinas").upsert(
@@ -116,7 +127,7 @@ async function salvarGrade(
       })),
       { onConflict: "codigo", ignoreDuplicates: false },
     );
-    if (erroDisc) throw erroDisc;
+    if (erroDisc) throw Object.assign(new Error(erroDisc.message), { code: erroDisc.code, etapa: "disciplinas" });
   }
 
   // Troca a grade do semestre pela versão nova do Jupiter.
@@ -125,7 +136,7 @@ async function salvarGrade(
     .delete()
     .eq("aluno_id", alunoId)
     .eq("semestre", dados.semestre);
-  if (erroApagar) throw erroApagar;
+  if (erroApagar) throw Object.assign(new Error(erroApagar.message), { code: erroApagar.code, etapa: "matriculas (apagar)" });
 
   if (dados.materias.length) {
     const { error: erroMat } = await admin.from("matriculas").insert(
@@ -136,6 +147,6 @@ async function salvarGrade(
         horarios: m.horarios,
       })),
     );
-    if (erroMat) throw erroMat;
+    if (erroMat) throw Object.assign(new Error(erroMat.message), { code: erroMat.code, etapa: "matriculas" });
   }
 }
