@@ -107,3 +107,73 @@ create policy "apagar eventos próprios" on public.eventos
 
 grant all on public.eventos to service_role;
 grant select, insert, delete on public.eventos to authenticated;
+
+-- Notas: itens de avaliação de cada matéria (P1, P2, trabalhos...) com peso e nota.
+create table if not exists public.notas_itens (
+  id bigint generated always as identity primary key,
+  aluno_id uuid not null references auth.users (id) on delete cascade,
+  codigo text not null,
+  semestre text not null default 'atual',
+  ordem int not null default 0,
+  nome text not null check (char_length(nome) between 1 and 40),
+  peso numeric not null default 1 check (peso > 0 and peso <= 100),
+  nota numeric check (nota is null or (nota >= 0 and nota <= 10)),
+  criado_em timestamptz not null default now()
+);
+create index if not exists notas_itens_aluno on public.notas_itens (aluno_id, semestre, codigo);
+
+alter table public.notas_itens enable row level security;
+drop policy if exists "cuidar das próprias notas" on public.notas_itens;
+create policy "cuidar das próprias notas" on public.notas_itens
+  for all using (auth.uid() = aluno_id) with check (auth.uid() = aluno_id);
+grant all on public.notas_itens to service_role;
+grant select, insert, update, delete on public.notas_itens to authenticated;
+
+-- Avaliações de matérias e professores. São anônimas: o autor só fica guardado
+-- para cada um editar a própria avaliação e para a moderação. Outros alunos leem
+-- as avaliações pelo servidor do alunusp, que nunca mostra quem escreveu.
+alter table public.perfis add column if not exists admin boolean not null default false;
+
+create table if not exists public.professores (
+  id bigint generated always as identity primary key,
+  nome text not null check (char_length(nome) between 3 and 80),
+  criado_por uuid references auth.users (id) on delete set null,
+  criado_em timestamptz not null default now()
+);
+create unique index if not exists professores_nome_unico on public.professores (lower(nome));
+
+create table if not exists public.avaliacoes (
+  id bigint generated always as identity primary key,
+  autor_id uuid not null references auth.users (id) on delete cascade,
+  tipo text not null check (tipo in ('materia', 'professor')),
+  codigo text references public.disciplinas (codigo),
+  professor_id bigint references public.professores (id) on delete cascade,
+  notas jsonb not null,
+  media numeric not null check (media >= 0 and media <= 10),
+  comentario text check (comentario is null or char_length(comentario) <= 2000),
+  escondida boolean not null default false,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now(),
+  check ((tipo = 'materia' and codigo is not null and professor_id is null)
+      or (tipo = 'professor' and professor_id is not null))
+);
+-- Uma avaliação por aluno para cada matéria e para cada professor.
+create unique index if not exists avaliacoes_materia_unica
+  on public.avaliacoes (autor_id, codigo) where tipo = 'materia';
+create unique index if not exists avaliacoes_professor_unica
+  on public.avaliacoes (autor_id, professor_id) where tipo = 'professor';
+
+create table if not exists public.denuncias (
+  id bigint generated always as identity primary key,
+  avaliacao_id bigint not null references public.avaliacoes (id) on delete cascade,
+  autor_id uuid not null references auth.users (id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  unique (avaliacao_id, autor_id)
+);
+
+-- Tudo isso é lido e gravado pelo servidor (chave secreta), que confere quem
+-- está logado. Sem políticas, ninguém lê direto pela chave pública.
+alter table public.professores enable row level security;
+alter table public.avaliacoes enable row level security;
+alter table public.denuncias enable row level security;
+grant all on public.professores, public.avaliacoes, public.denuncias to service_role;

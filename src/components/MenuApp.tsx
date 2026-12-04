@@ -7,10 +7,10 @@ import { useEffect, useState } from "react";
 const ABAS = [
   { href: "/painel", nome: "Faltas e grade" },
   { href: "/calendario", nome: "Calendário" },
-  { href: null, nome: "Notas" },
+  { href: "/notas", nome: "Notas" },
   { href: null, nome: "Provas antigas" },
-  { href: null, nome: "Professores" },
-  { href: null, nome: "Matérias" },
+  { href: "/professores", nome: "Professores" },
+  { href: "/materias", nome: "Matérias" },
 ];
 
 export function MenuApp({ username }: { username: string | null }) {
