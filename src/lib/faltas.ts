@@ -1,7 +1,9 @@
-// Regras de frequência: o aluno precisa de 70% de presença.
-// 1 crédito-aula = 15 horas de aula no semestre.
+// Regras de frequência (Regimento Geral da USP): o aluno precisa de 70% de
+// presença (art. 84), e 1 crédito-aula = 15 horas-aula no semestre.
+// A hora-aula da USP tem 50 minutos: um encontro de 1h40 vale 2 horas-aula.
 export const PRESENCA_MINIMA = 0.7;
-export const HORAS_POR_CREDITO = 15;
+export const HORAS_AULA_POR_CREDITO = 15;
+export const MINUTOS_POR_HORA_AULA = 50;
 // A partir de quanto do limite usado o site avisa o aluno.
 export const ALERTA_LIMITE = 0.7;
 
@@ -17,13 +19,14 @@ export function duracaoHoras(h: HorarioSalvo) {
 }
 
 // Quantas aulas (encontros) o aluno pode faltar na matéria.
-// Total de horas = créditos-aula × 15; dividimos pela duração média de um encontro
-// para saber quantos encontros há no semestre, e 30% deles é o limite.
+// Total de horas-aula = créditos-aula × 15. Dividimos pelas horas-aula de um
+// encontro para saber quantos encontros há no semestre, e 30% deles é o limite.
+// Ex.: 4 créditos, encontros de 1h40 (2 h-a) -> 60 / 2 = 30 encontros -> 9 faltas.
 export function limiteDeFaltas(creditosAula: number | null, horarios: HorarioSalvo[]) {
   if (!creditosAula || !horarios.length) return null;
-  const media = horarios.reduce((t, h) => t + duracaoHoras(h), 0) / horarios.length;
-  if (media <= 0) return null;
-  const encontros = (creditosAula * HORAS_POR_CREDITO) / media;
+  const mediaMin = (horarios.reduce((t, h) => t + duracaoHoras(h), 0) / horarios.length) * 60;
+  const horasAulaPorEncontro = Math.max(1, Math.round(mediaMin / MINUTOS_POR_HORA_AULA));
+  const encontros = (creditosAula * HORAS_AULA_POR_CREDITO) / horasAulaPorEncontro;
   return Math.floor(encontros * (1 - PRESENCA_MINIMA));
 }
 
