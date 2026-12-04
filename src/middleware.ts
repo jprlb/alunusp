@@ -27,7 +27,7 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const caminho = request.nextUrl.pathname;
-  if (!user && (caminho.startsWith("/painel") || caminho.startsWith("/bem-vindo"))) {
+  if (!user && (["/painel", "/calendario", "/bem-vindo"].some((p) => caminho.startsWith(p)))) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     return NextResponse.redirect(url);

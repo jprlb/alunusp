@@ -27,6 +27,8 @@ export type DadosJupiter = {
   curso: string | null;
   unidade: string | null;
   periodos: { semestre: string; materias: MateriaJupiter[] }[];
+  // Link privado do calendário do e-Disciplinas (só leitura de prazos), ou null.
+  linkCalendario: string | null;
 };
 
 export class ErroJupiter extends Error {
@@ -276,6 +278,58 @@ export async function buscarDisciplina(codigo: string) {
   }
 }
 
+const EDISCIPLINAS = process.env.EDISCIPLINAS_URL_TESTE ?? "https://edisciplinas.usp.br";
+
+// Entra no e-Disciplinas (login USP pelo Shibboleth, com o mesmo Nº USP e Senha
+// Única) e gera o link de exportação do calendário. Com esse link o alunusp
+// atualiza os prazos depois, sem precisar da senha. Falhas aqui não impedem o
+// login no alunusp: só deixam o calendário sem os prazos do e-Disciplinas.
+async function obterLinkCalendarioEdisciplinas(page: Page, numeroUsp: string, senha: string) {
+  try {
+    await page.goto(`${EDISCIPLINAS}/auth/shibboleth`, { timeout: 20000, waitUntil: "domcontentloaded" });
+    await page.waitForSelector("input[name='j_username']", { timeout: 15000 });
+    await page.type("input[name='j_username']", numeroUsp);
+    await page.type("input[name='j_password']", senha);
+    await Promise.all([
+      page.waitForNavigation({ timeout: 20000, waitUntil: "domcontentloaded" }).catch(() => {}),
+      page.click("[name='_eventId_proceed']"),
+    ]);
+
+    // Tela de consentimento do login USP (aparece às vezes no primeiro acesso).
+    for (let i = 0; i < 2 && page.url().includes("idpcafe.usp.br"); i++) {
+      const aceitar = await page.$("[name='_eventId_proceed']");
+      if (!aceitar) break;
+      await Promise.all([
+        page.waitForNavigation({ timeout: 20000, waitUntil: "domcontentloaded" }).catch(() => {}),
+        aceitar.click(),
+      ]);
+    }
+
+    await page.waitForFunction(
+      () => !location.hostname.includes("idpcafe") && !!(window as unknown as { M?: { cfg?: { sesskey?: string } } }).M?.cfg?.sesskey,
+      { timeout: 20000 },
+    );
+
+    return await page.evaluate(async () => {
+      const cfg = (window as unknown as { M: { cfg: { sesskey: string; wwwroot?: string } } }).M.cfg;
+      const sesskey = cfg.sesskey;
+      const dados = new FormData();
+      dados.append("sesskey", sesskey);
+      dados.append("_qf__core_calendar_export_form", "1");
+      dados.append("events[exportevents]", "all");
+      dados.append("period[timeperiod]", "recentupcoming");
+      dados.append("generateurl", "1");
+      const resposta = await fetch(`${cfg.wwwroot ?? ""}/calendar/export.php`, { method: "POST", body: dados, credentials: "include" });
+      const html = await resposta.text();
+      const achado = html.match(/https?:\/\/[^"'<\s]+\/calendar\/export_execute\.php\?[^"'<\s]+/);
+      return achado ? achado[0].replace(/&amp;/g, "&") : null;
+    });
+  } catch (e) {
+    console.error("[edisciplinas] não foi possível obter o link do calendário:", (e as Error)?.message);
+    return null;
+  }
+}
+
 export async function importarDoJupiter(numeroUsp: string, senha: string): Promise<DadosJupiter> {
   let navegador: Browser | null = null;
   try {
@@ -288,6 +342,7 @@ export async function importarDoJupiter(numeroUsp: string, senha: string): Promi
     await entrar(page, numeroUsp, senha);
     const grade = await lerGrades(page);
     const pessoais = await lerDadosPessoais(page);
+    const linkCalendario = await obterLinkCalendarioEdisciplinas(page, numeroUsp, senha);
     await navegador.close();
     navegador = null;
 
@@ -302,6 +357,7 @@ export async function importarDoJupiter(numeroUsp: string, senha: string): Promi
       email: pessoais.email,
       curso: grade.curso,
       unidade: grade.unidade,
+      linkCalendario,
       periodos: grade.periodos.map((p) => ({
         semestre: p.semestre,
         materias: [...p.materias].map(([codigo, horarios]) => ({

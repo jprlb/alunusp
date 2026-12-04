@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { ErroJupiter, importarDoJupiter, type DadosJupiter } from "@/lib/jupiter";
+import { sincronizarEdisciplinas } from "@/lib/calendario";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { criarClienteServidor } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 // Entrar (ou atualizar a grade) com Nº USP + Senha Única.
 // 1. O robô entra no Jupiter e lê nome, email, curso e grade do semestre.
@@ -88,6 +89,14 @@ export async function POST(request: Request) {
     }
 
     await salvarGrade(admin, alunoId, dados);
+
+    // Prazos do e-Disciplinas: guardamos o link do calendário e já buscamos.
+    if (dados.linkCalendario) {
+      await admin.from("perfis").update({ edisciplinas_link: dados.linkCalendario }).eq("id", alunoId);
+      await sincronizarEdisciplinas(admin, alunoId, dados.linkCalendario).catch((e) =>
+        console.error("[entrar] e-Disciplinas:", (e as Error)?.message),
+      );
+    }
     return NextResponse.json({ ok: true, periodos: dados.periodos.map((p) => p.semestre) });
   } catch (e) {
     const err = e as { message?: string; code?: string; etapa?: string };

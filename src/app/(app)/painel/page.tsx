@@ -1,6 +1,8 @@
 export const dynamic = "force-dynamic";
 
 import { redirect } from "next/navigation";
+import { PainelAvisos, DIAS_AVISO, type Aviso } from "@/components/PainelAvisos";
+import { atualizarSeVelho } from "@/lib/calendario";
 import { FormularioJupiter } from "@/components/FormularioJupiter";
 import { GradeSemana, type AulaNaGrade } from "@/components/GradeSemana";
 import { limiteDeFaltas, situacao, type HorarioSalvo } from "@/lib/faltas";
@@ -24,13 +26,24 @@ export default async function Painel() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/");
 
-  const [{ data: perfil }, { data: matriculasBrutas }, { data: faltasBrutas }] = await Promise.all([
+  await atualizarSeVelho(user.id);
+  const agora = new Date();
+  const limiteAvisos = new Date(agora.getTime() + DIAS_AVISO * 86400000);
+
+  const [{ data: perfil }, { data: matriculasBrutas }, { data: faltasBrutas }, { data: proximos }] = await Promise.all([
     supabase.from("perfis").select("username, curso").eq("id", user.id).maybeSingle(),
     supabase
       .from("matriculas")
       .select("codigo, horarios, disciplinas(nome, creditos_aula)")
       .eq("aluno_id", user.id),
     supabase.from("faltas").select("codigo, aulas").eq("aluno_id", user.id).eq("semestre", "atual"),
+    supabase
+      .from("eventos")
+      .select("id, tipo, titulo, codigo, inicio, dia_inteiro")
+      .eq("aluno_id", user.id)
+      .gte("inicio", new Date(agora.getTime() - 3 * 3600000).toISOString())
+      .lte("inicio", limiteAvisos.toISOString())
+      .order("inicio"),
   ]);
 
   // Primeiro acesso: o aluno escolhe como quer aparecer no site.
@@ -80,19 +93,14 @@ export default async function Painel() {
     );
 
   return (
-    <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-      <div className="flex items-center justify-between">
-        <span className="font-display text-2xl font-extrabold text-ink">alunusp</span>
-        <form action="/auth/sair" method="post">
-          <button className="text-sm text-ink underline underline-offset-4">Sair</button>
-        </form>
-      </div>
-
-      <h1 className="mt-10 font-display text-4xl font-bold text-ink">Olá, {perfil.username}!</h1>
+    <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+      <h1 className="mt-4 font-display text-4xl font-bold text-ink">Olá, {perfil.username}!</h1>
       <p className="mt-2 text-suave">
         {perfil.curso ? `${perfil.curso} · ` : ""}
         {user.email}
       </p>
+
+      <PainelAvisos avisos={(proximos ?? []) as Aviso[]} />
 
       {matriculas.length === 0 ? (
         <section className="mt-8 max-w-md rounded-2xl border border-grid bg-white p-6">
