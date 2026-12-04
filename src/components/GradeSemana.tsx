@@ -5,7 +5,7 @@ export type AulaNaGrade = {
   fim: string; // "09:40"
   codigo: string;
   detalhe?: string;
-  destaque?: boolean;
+  tom?: "ok" | "atencao" | "estourou";
 };
 
 const NOMES_DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -83,7 +83,11 @@ export function GradeSemana({
             {a.detalhe && (
               <span
                 className={`self-start truncate rounded px-1 leading-tight ${
-                  a.destaque ? "bg-marca text-texto" : "bg-white/15"
+                  a.tom === "estourou"
+                    ? "bg-alerta text-white"
+                    : a.tom === "atencao"
+                      ? "bg-marca text-texto"
+                      : "bg-white/15"
                 }`}
               >
                 {a.detalhe}
